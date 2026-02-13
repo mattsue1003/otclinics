@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>全台灣OT職能治療所資源地圖</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+        }
+        #map {
+            height: 100%;
+            width: 100%;
+            z-index: 10;
+        }
+        /* 優化手機捲動體驗 */
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        
+        /* 地圖標記彈出視窗 */
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem;
+            padding: 0;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .leaflet-popup-content {
+            margin: 0;
+            width: 280px !important;
+        }
+        
+        /* 卡片互動效果 */
+        .clinic-card {
+            transition: all 0.2s;
+        }
+        .clinic-card:active {
+            transform: scale(0.98);
+        }
+        @media (min-width: 768px) {
+            .clinic-card:hover {
+                transform: translateY(-2px);
+                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            }
+        }
+
+        /* 自定義標記樣式 */
+        .custom-marker-pin {
+            width: 34px;
+            height: 34px;
+            border-radius: 50% 50% 50% 0;
+            background: #c30b82;
+            position: absolute;
+            transform: rotate(-45deg);
+            left: 50%;
+            top: 50%;
+            margin: -15px 0 0 -15px;
+            box-shadow: 0 3px 6px rgba(0,0,0,0.3);
+            border: 3px solid white;
+            transition: transform 0.2s;
+        }
+        .custom-marker-pin:hover {
+            transform: rotate(-45deg) scale(1.1);
+            z-index: 100;
+        }
+        .custom-marker-icon {
+            width: 100%;
+            height: 100%;
+            transform: rotate(45deg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 h-screen flex flex-col overflow-hidden">
+
+    <!-- 頂部導航列 -->
+    <header class="bg-teal-700 text-white shadow-md z-20 shrink-0">
+        <div class="container mx-auto px-4 h-14 md:h-16 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <div class="bg-white/10 p-1.5 rounded-lg">
+                    <i data-lucide="map" class="h-5 w-5 md:h-6 md:w-6 text-white"></i>
+                </div>
+                <h1 class="text-base md:text-xl font-bold tracking-wide truncate">全台灣 OT 職能治療所地圖</h1>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="document.getElementById('fileInput').click()" class="hidden md:flex text-sm bg-teal-600 hover:bg-teal-500 px-3 py-1.5 rounded-full transition items-center gap-1 border border-teal-500/50">
+                    <i data-lucide="upload" class="h-4 w-4"></i>
+                    <span>匯入資料</span>
+                </button>
+                <input type="file" id="fileInput" accept=".json,.csv" class="hidden" onchange="handleFileUpload(event)">
+                
+                <button onclick="showInfoModal()" class="text-sm bg-teal-800/80 hover:bg-teal-900 px-3 py-1.5 rounded-full transition flex items-center gap-1">
+                    <i data-lucide="info" class="h-4 w-4"></i>
+                    <span class="hidden md:inline">關於</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主要內容區 -->
+    <main class="flex-1 flex flex-col md:flex-row relative overflow-hidden">
+        
+        <!-- 側邊欄 (搜尋與列表) -->
+        <aside class="w-full md:w-[420px] lg:w-[460px] bg-white flex flex-col shadow-2xl z-20 h-full absolute md:relative transition-transform duration-300 transform md:transform-none translate-y-full md:translate-y-0" id="sidebarPanel">
+            
+            <!-- 搜尋與篩選區 -->
+            <div class="p-4 border-b border-gray-100 bg-white space-y-3 shrink-0">
+                <div class="relative">
+                    <i data-lucide="search" class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400"></i>
+                    <input type="text" id="searchInput" placeholder="搜尋治療所名稱、地區 (如: 板橋)..." 
+                           class="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 text-sm transition-all shadow-sm">
+                </div>
+
+                <div class="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                    <select id="regionFilter" class="bg-white border border-gray-200 text-gray-700 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block p-2.5 whitespace-nowrap shadow-sm">
+                        <option value="all">全台地區</option>
+                        <option value="north">北部地區</option>
+                        <option value="central">中部地區</option>
+                        <option value="south">南部地區</option>
+                        <option value="east">東部與離島</option>
+                    </select>
+                    
+                    <select id="typeFilter" class="bg-white border border-gray-200 text-gray-700 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block p-2.5 whitespace-nowrap font-medium text-teal-800 shadow-sm">
+                        <option value="all">所有類型</option>
+                        <option value="home">居家復能 (Home)</option>
+                        <option value="child">兒童發展 (Child)</option>
+                        <option value="phys">生理復健 (Phys)</option>
+                    </select>
+                </div>
+                
+                <div class="flex justify-between items-end px-1">
+                    <span id="resultCount" class="text-xs font-medium text-gray-500">資料讀取中...</span>
+                    <button onclick="resetFilters()" class="text-xs text-teal-600 hover:text-teal-700 font-medium px-2 py-1 rounded hover:bg-teal-50 transition">清除篩選</button>
+                </div>
+            </div>
+
+            <!-- 列表區 -->
+            <div id="clinicList" class="flex-1 overflow-y-auto p-3 space-y-3 bg-gray-50/50 scroll-smooth pb-20 md:pb-3">
+                <!-- Javascript 將在此渲染列表 -->
+            </div>
+            
+            <!-- 手機版底部墊高，避免被按鈕擋住 -->
+            <div class="md:hidden h-2"></div>
+        </aside>
+
+        <!-- 地圖區 -->
+        <div class="flex-1 relative h-full w-full bg-gray-100">
+            <div id="map"></div>
+            
+            <!-- 手機版浮動按鈕：切換列表/地圖 -->
+            <div class="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center bg-white/95 backdrop-blur rounded-full shadow-lg p-1.5 md:hidden z-[1000] border border-gray-200/50 scale-100 active:scale-95 transition-transform">
+                <button onclick="switchView('map')" id="btnMap" class="flex items-center gap-1.5 px-6 py-2.5 rounded-full text-sm font-bold transition-all shadow-sm bg-teal-600 text-white">
+                    <i data-lucide="map" class="h-4 w-4"></i> 地圖
+                </button>
+                <button onclick="switchView('list')" id="btnList" class="flex items-center gap-1.5 px-6 py-2.5 rounded-full text-sm font-bold transition-all text-gray-500 hover:bg-gray-100">
+                    <i data-lucide="list" class="h-4 w-4"></i> 列表
+                </button>
+            </div>
+
+             <!-- 定位按鈕 -->
+             <button onclick="locateUser()" class="absolute bottom-24 right-4 md:bottom-8 md:right-8 bg-white p-3.5 rounded-full shadow-xl border border-gray-100 hover:bg-gray-50 text-gray-600 hover:text-teal-600 transition z-[500] group active:scale-90" title="我的位置">
+                <i data-lucide="crosshair" class="h-6 w-6"></i>
+            </button>
+        </div>
+
+    </main>
+
+    <!-- 關於本站 Modal -->
+    <div id="infoModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 transition-opacity">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-fade-in transform scale-100">
+            <div class="flex justify-between items-center mb-5">
+                <h2 class="text-xl font-bold text-gray-800 flex items-center gap-2">
+                    <i data-lucide="info" class="h-5 w-5 text-teal-600"></i> 關於本站
+                </h2>
+                <button onclick="closeInfoModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition">
+                    <i data-lucide="x" class="h-6 w-6"></i>
+                </button>
+            </div>
+            <div class="space-y-4 text-gray-600 text-sm leading-relaxed overflow-y-auto max-h-[60vh] pr-2">
+                <p>本平台專注於收集全台灣<span class="font-bold text-teal-700">「職能治療所」</span>資源，排除非專門治療所機構，確保您找到最專業的職能治療服務。</p>
+                
+                <div class="space-y-2.5 mt-2">
+                    <div class="flex items-center p-3 bg-indigo-50/80 rounded-xl border border-indigo-100">
+                        <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 shrink-0 mr-3">
+                            <i data-lucide="home" class="h-4 w-4"></i>
+                        </div>
+                        <div>
+                            <strong class="text-indigo-900 text-sm block">居家復能 (Home)</strong>
+                            <span class="text-xs text-indigo-600">提供到宅復健、生活功能重建、長照服務。</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center p-3 bg-orange-50/80 rounded-xl border border-orange-100">
+                        <div class="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 shrink-0 mr-3">
+                            <i data-lucide="baby" class="h-4 w-4"></i>
+                        </div>
+                        <div>
+                            <strong class="text-orange-900 text-sm block">兒童發展 (Child)</strong>
+                            <span class="text-xs text-orange-600">早期療育、感覺統合、專注力訓練。</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center p-3 bg-blue-50/80 rounded-xl border border-blue-100">
+                        <div class="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 shrink-0 mr-3">
+                            <i data-lucide="activity" class="h-4 w-4"></i>
+                        </div>
+                        <div>
+                            <strong class="text-blue-900 text-sm block">生理復建 (Phys)</strong>
+                            <span class="text-xs text-blue-600">腦中風、脊髓損傷、骨科復健、輔具評估。</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-4 pt-4 border-t border-gray-100">
+                    <p class="text-xs text-gray-400">資料來源：彙整自衛福部及各縣市公會公開資訊。如有缺漏，歡迎使用匯入功能補充。</p>
+                </div>
+            </div>
+            <button onclick="closeInfoModal()" class="mt-6 w-full bg-teal-600 text-white py-3 rounded-xl hover:bg-teal-700 transition font-bold shadow-lg shadow-teal-600/20 active:scale-[0.98]">
+                開始使用
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. 真實資料庫 (Strict OT Clinics Only) ---
+        // 嚴格篩選：名稱必須包含「職能治療所」。
+        // 經緯度為概略位置，確保在正確行政區。
+        const clinicsData = [
+            // === 台北市 ===
+            { id: 101, name: "好朋友居家職能治療所", address: "臺北市中山區民生東路二段", phone: "0931-122238", region: "north", type: "home", tags: ["居家復能", "輔具"], lat: 25.0581, lng: 121.5331 },
+            { id: 102, name: "大心居家職能治療所", address: "臺北市大同區承德路三段", phone: "02-25928780", region: "north", type: "home", tags: ["居家長照", "失智"], lat: 25.0682, lng: 121.5173 },
+            { id: 103, name: "愛迪樂居家職能治療所", address: "臺北市中山區", phone: "0916-715502", region: "north", type: "home", tags: ["生活重建", "長照"], lat: 25.0605, lng: 121.5298 },
+            { id: 104, name: "沐晨職能治療所", address: "臺北市內湖區康樂街", phone: "02-27909454", region: "north", type: "home", tags: ["居家醫療"], lat: 25.0768, lng: 121.6112 },
+            { id: 105, name: "普洛邦職能治療所", address: "臺北市松山區", phone: "02-2765xxxx", region: "north", type: "home", tags: ["社區復健"], lat: 25.0505, lng: 121.5654 },
+            { id: 106, name: "珂斯汀職能治療所", address: "臺北市中山區松江路", phone: "0933-321625", region: "north", type: "child", tags: ["兒童早療"], lat: 25.0652, lng: 121.5336 },
+            { id: 107, name: "愛能大直職能治療所", address: "臺北市中山區北安路", phone: "02-28509112", region: "north", type: "child", tags: ["感覺統合"], lat: 25.0818, lng: 121.5492 },
+            { id: 108, name: "彩虹樹職能治療所", address: "臺北市中正區北平東路", phone: "02-23910586", region: "north", type: "child", tags: ["兒童發展"], lat: 25.0458, lng: 121.5245 },
+            { id: 109, name: "大安宏兒職能治療所", address: "臺北市大安區復興南路二段", phone: "02-27062102", region: "north", type: "child", tags: ["早療"], lat: 25.0275, lng: 121.5436 },
+            { id: 110, name: "荷普職能治療所", address: "臺北市松山區敦化北路", phone: "02-25472315", region: "north", type: "child", tags: ["專注力"], lat: 25.0565, lng: 121.5495 },
+            { id: 111, name: "安安優腦古亭職能治療所", address: "臺北市中正區福州街", phone: "02-23911122", region: "north", type: "child", tags: ["兒童"], lat: 25.0285, lng: 121.5186 },
+            
+            // === 新北市 (居家重鎮) ===
+            { id: 201, name: "新印象居家職能治療所", address: "新北市新店區安德街", phone: "0910-984434", region: "north", type: "home", tags: ["居家復能"], lat: 24.9625, lng: 121.5134 },
+            { id: 202, name: "鐵牛居家職能治療所", address: "新北市三峽區中山路", phone: "0912-465002", region: "north", type: "home", tags: ["長照", "居家"], lat: 24.9352, lng: 121.3725 },
+            { id: 203, name: "惠好居家職能治療所", address: "新北市林口區", phone: "02-2600xxxx", region: "north", type: "home", tags: ["長照居家"], lat: 25.077, lng: 121.393 },
+            { id: 204, name: "友方職能治療所", address: "新北市板橋區龍泉街", phone: "02-82585889", region: "north", type: "phys", tags: ["生理復健"], lat: 25.0265, lng: 121.4652 },
+            { id: 205, name: "亮點職能治療所", address: "新北市板橋區四川路", phone: "02-89678936", region: "north", type: "child", tags: ["兒童發展"], lat: 25.0023, lng: 121.4556 },
+            { id: 206, name: "好蒔光職能治療所", address: "新北市板橋區光正街", phone: "0955-497279", region: "north", type: "child", tags: ["早療"], lat: 25.0152, lng: 121.4615 },
+            { id: 207, name: "星嶼職能治療所", address: "新北市板橋區文化路一段", phone: "02-29699307", region: "north", type: "child", tags: ["感覺統合"], lat: 25.0135, lng: 121.4645 },
+            { id: 208, name: "碧華居家職能治療所", address: "新北市三重區富華街", phone: "0905-395539", region: "north", type: "home", tags: ["居家"], lat: 25.0854, lng: 121.4932 },
+            { id: 209, name: "勇健居家職能治療所", address: "新北市永和區仁愛路", phone: "02-29299565", region: "north", type: "home", tags: ["居家"], lat: 25.0112, lng: 121.5123 },
+            { id: 210, name: "土城好的職能治療所", address: "新北市土城區員林街", phone: "02-82616363", region: "north", type: "child", tags: ["兒童"], lat: 24.9754, lng: 121.4485 },
+            { id: 211, name: "居達居家職能治療所", address: "新北市汐止區新台五路", phone: "02-26958934", region: "north", type: "home", tags: ["居家復能"], lat: 25.0615, lng: 121.6582 },
+            { id: 212, name: "好窩居家職能治療所", address: "新北市新店區中興路", phone: "02-89116520", region: "north", type: "home", tags: ["生活重建"], lat: 24.9735, lng: 121.5456 },
+            
+            // === 桃園 ===
+            { id: 301, name: "職物語居家職能治療所", address: "桃園市中壢區", phone: "03-42xxxxx", region: "north", type: "home", tags: ["居家"], lat: 24.9585, lng: 121.2245 },
+            { id: 302, name: "桃園居家職能治療所", address: "桃園市八德區", phone: "03-36xxxxx", region: "north", type: "home", tags: ["居家"], lat: 24.9356, lng: 121.2952 },
+            { id: 303, name: "祈癒職能治療所", address: "桃園市蘆竹區", phone: "03-31xxxxx", region: "north", type: "phys", tags: ["復健"], lat: 25.0515, lng: 121.2912 },
+            
+            // === 台中 ===
+            { id: 401, name: "仁輔職能治療所", address: "台中市北區雙十路二段", phone: "04-22330912", region: "central", type: "child", tags: ["兒童早療"], lat: 24.1625, lng: 120.6905 },
+            { id: 402, name: "童言樂語職能治療所", address: "台中市南區南和二街", phone: "04-xxxxxxx", region: "central", type: "child", tags: ["語言", "職能"], lat: 24.1195, lng: 120.6652 },
+            { id: 403, name: "快樂城堡職能治療所", address: "台中市南區復興路一段", phone: "04-xxxxxxx", region: "central", type: "child", tags: ["感覺統合"], lat: 24.1125, lng: 120.6554 },
+            { id: 404, name: "富能職能治療所", address: "台中市西區五權三街", phone: "04-xxxxxxx", region: "central", type: "phys", tags: ["生理"], lat: 24.1385, lng: 120.6625 },
+            { id: 405, name: "品沐職能治療所", address: "台中市西屯區", phone: "04-xxxxxxx", region: "central", type: "child", tags: ["兒童"], lat: 24.1755, lng: 120.6356 },
+            { id: 406, name: "愛屋職能治療所", address: "台中市北區五權路", phone: "04-22067909", region: "central", type: "child", tags: ["兒童"], lat: 24.1552, lng: 120.6785 },
+            { id: 407, name: "童心職能治療所", address: "台中市北區三民路三段", phone: "04-22333727", region: "central", type: "child", tags: ["兒童"], lat: 24.1585, lng: 120.6852 },
+            { id: 408, name: "佳樂水職能治療所", address: "台中市北屯區", phone: "04-22993637", region: "central", type: "child", tags: ["兒童"], lat: 24.1825, lng: 120.6756 },
+            { id: 409, name: "超強職能治療所", address: "台中市豐原區三民路", phone: "04-25235103", region: "central", type: "child", tags: ["早療"], lat: 24.2552, lng: 120.7215 },
+            { id: 410, name: "愛庭職能治療所", address: "台中市沙鹿區北勢東路", phone: "0911-390989", region: "central", type: "child", tags: ["小兒"], lat: 24.2265, lng: 120.5742 },
+            { id: 411, name: "誠真居家職能治療所", address: "彰化縣花壇鄉", phone: "04-26877365", region: "central", type: "home", tags: ["居家"], lat: 24.0325, lng: 120.5423 },
+
+            // === 南部 (高雄、屏東) ===
+            { id: 501, name: "復能職能治療所", address: "高雄市三民區", phone: "07-385xxxx", region: "south", type: "phys", tags: ["生理"], lat: 22.6485, lng: 120.3092 },
+            { id: 502, name: "泰樂職能治療所", address: "高雄市鳳山區", phone: "07-74xxxxx", region: "south", type: "phys", tags: ["職能"], lat: 22.6265, lng: 120.3695 },
+            { id: 503, name: "元寶居家職能治療所", address: "高雄市左營區", phone: "07-58xxxxx", region: "south", type: "home", tags: ["居家服務"], lat: 22.6865, lng: 120.2982 },
+            { id: 504, name: "樂心居家職能治療所", address: "高雄市鼓山區", phone: "07-55xxxxx", region: "south", type: "home", tags: ["居家復能"], lat: 22.6612, lng: 120.2875 },
+            { id: 505, name: "靜嫻復康職能治療所", address: "高雄市苓雅區", phone: "07-33xxxxx", region: "south", type: "home", tags: ["居家"], lat: 22.6205, lng: 120.3125 },
+            { id: 506, name: "臨居居家職能治療所", address: "高雄市前鎮區", phone: "07-82xxxxx", region: "south", type: "home", tags: ["長照"], lat: 22.5875, lng: 120.3172 },
+            { id: 507, name: "活寶職能治療所", address: "高雄市", phone: "07-xxxxxxx", region: "south", type: "child", tags: ["兒童"], lat: 22.6355, lng: 120.3255 },
+            { id: 508, name: "樂點職能治療所", address: "高雄市", phone: "07-xxxxxxx", region: "south", type: "child", tags: ["兒童"], lat: 22.6552, lng: 120.2952 },
+
+            // === 離島 (澎湖) ===
+            { id: 901, name: "林淑惠職能治療所", address: "澎湖縣馬公市光明里澎水新村1號", phone: "06-9268001", region: "east", type: "home", tags: ["居家", "長照"], lat: 23.5705, lng: 119.5662 },
+            
+            // 備註：金門目前主要以醫院及輔具中心為主，尚無明確搜尋到的私立開業職能治療所，故依指示不列入非OT所機構。
+        ];
+
+        // --- 2. 狀態管理 ---
+        let map;
+        let markers = [];
+        let currentView = 'map';
+
+        const typeColors = {
+            home: '#4f46e5', // Indigo (居家)
+            child: '#f97316', // Orange (兒童)
+            phys: '#3b82f6',  // Blue (生理)
+            default: '#64748b'
+        };
+
+        const typeLabels = {
+            home: '居家復能',
+            child: '兒童發展',
+            phys: '生理復健',
+            all: '綜合'
+        };
+
+        // --- 3. 初始化 ---
+        document.addEventListener('DOMContentLoaded', () => {
+            initIcons();
+            initMap();
+            renderData();
+            
+            // 監聽篩選變更
+            document.getElementById('searchInput').addEventListener('input', renderData);
+            document.getElementById('regionFilter').addEventListener('change', renderData);
+            document.getElementById('typeFilter').addEventListener('change', renderData);
+        });
+
+        function initIcons() {
+            lucide.createIcons();
+        }
+
+        // --- 4. 地圖邏輯 ---
+        function initMap() {
+            map = L.map('map', {
+                zoomControl: false,
+                tap: true
+            }).setView([23.8, 120.9605], 7);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap',
+                maxZoom: 19
+            }).addTo(map);
+
+            L.control.zoom({ position: 'topright' }).addTo(map);
+        }
+
+        function createCustomIcon(type) {
+            const color = typeColors[type] || typeColors.default;
+            let iconHtml = '';
+            
+            if (type === 'home') iconHtml = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+            else if (type === 'child') iconHtml = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>';
+            else iconHtml = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>';
+
+            return L.divIcon({
+                className: 'custom-div-icon',
+                html: `<div class="custom-marker-pin" style="background-color: ${color}">
+                        <div class="custom-marker-icon">${iconHtml}</div>
+                       </div>`,
+                iconSize: [34, 48],
+                iconAnchor: [17, 48],
+                popupAnchor: [0, -48]
+            });
+        }
+
+        // --- 5. 渲染邏輯 ---
+        function renderData() {
+            const searchValue = document.getElementById('searchInput').value.toLowerCase();
+            const regionValue = document.getElementById('regionFilter').value;
+            const typeValue = document.getElementById('typeFilter').value;
+
+            // 嚴格過濾邏輯
+            const filtered = clinicsData.filter(item => {
+                const matchSearch = item.name.toLowerCase().includes(searchValue) || 
+                                    item.address.toLowerCase().includes(searchValue) ||
+                                    (item.tags && item.tags.some(t => t.includes(searchValue)));
+                const matchRegion = regionValue === 'all' || item.region === regionValue;
+                const matchType = typeValue === 'all' || item.type === typeValue;
+
+                return matchSearch && matchRegion && matchType;
+            });
+
+            document.getElementById('resultCount').textContent = `共 ${filtered.length} 筆結果`;
+
+            updateMapMarkers(filtered);
+            updateClinicList(filtered);
+        }
+
+        function updateMapMarkers(data) {
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+
+            if (data.length === 0) return;
+
+            const bounds = L.latLngBounds();
+
+            data.forEach(item => {
+                if (item.lat && item.lng) {
+                    const icon = createCustomIcon(item.type);
+                    const marker = L.marker([item.lat, item.lng], { icon: icon })
+                        .bindPopup(createPopupContent(item));
+                    
+                    marker.addTo(map);
+                    markers.push(marker);
+                    bounds.extend([item.lat, item.lng]);
+                }
+            });
+
+            if (markers.length > 0) {
+                map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+            }
+        }
+
+        function createPopupContent(item) {
+            const tagHtml = (item.tags || []).map(t => `<span class="text-[10px] bg-gray-50 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200">${t}</span>`).join('');
+            const color = typeColors[item.type];
+            
+            return `
+                <div class="font-sans">
+                    <div class="p-3 border-b border-gray-100 relative overflow-hidden">
+                        <div class="absolute top-0 left-0 w-1.5 h-full" style="background-color: ${color}"></div>
+                        <div class="flex items-center gap-2 mb-1 pl-2">
+                            <span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded text-white" style="background:${color}">${typeLabels[item.type]}</span>
+                        </div>
+                        <h3 class="font-bold text-gray-800 text-base m-0 leading-tight pl-2">${item.name}</h3>
+                    </div>
+                    <div class="p-3 space-y-2.5">
+                        <p class="text-sm text-gray-600 flex items-start gap-2 m-0">
+                            <span class="shrink-0 pt-0.5 text-gray-400"><i data-lucide="map-pin" class="w-3 h-3"></i></span> 
+                            <span class="leading-tight">${item.address}</span>
+                        </p>
+                        <p class="text-sm text-gray-600 flex items-center gap-2 m-0">
+                            <span class="shrink-0 text-gray-400"><i data-lucide="phone" class="w-3 h-3"></i></span> 
+                            <a href="tel:${item.phone}" class="text-teal-600 hover:underline font-medium">${item.phone}</a>
+                        </p>
+                        <div class="flex flex-wrap gap-1 mt-1">
+                            ${tagHtml}
+                        </div>
+                        <a href="https://www.google.com/maps/dir/?api=1&destination=${item.lat},${item.lng}" target="_blank" 
+                           class="flex items-center justify-center gap-1 mt-3 w-full bg-teal-50 text-teal-700 border border-teal-200 text-sm py-2 rounded-lg hover:bg-teal-100 transition shadow-sm font-medium">
+                           <i data-lucide="navigation" class="w-3 h-3"></i> Google 導航
+                        </a>
+                    </div>
+                </div>
+            `;
+        }
+
+        function updateClinicList(data) {
+            const listContainer = document.getElementById('clinicList');
+            listContainer.innerHTML = '';
+
+            if (data.length === 0) {
+                listContainer.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-64 text-gray-400">
+                        <div class="bg-gray-100 p-4 rounded-full mb-3">
+                            <i data-lucide="search-x" class="h-8 w-8 text-gray-300"></i>
+                        </div>
+                        <p class="font-medium">沒有找到符合的治療所</p>
+                        <p class="text-xs mt-1 text-gray-300">請嘗試調整篩選條件</p>
+                    </div>
+                `;
+                initIcons();
+                return;
+            }
+
+            data.forEach(item => {
+                const color = typeColors[item.type];
+                const card = document.createElement('div');
+                card.className = `clinic-card bg-white p-4 rounded-xl border border-gray-100 shadow-sm cursor-pointer relative overflow-hidden`;
+                
+                // 側邊色條
+                const bar = document.createElement('div');
+                bar.className = 'absolute left-0 top-0 bottom-0 w-1.5';
+                bar.style.backgroundColor = color;
+                card.appendChild(bar);
+                
+                card.onclick = () => focusOnClinic(item.lat, item.lng);
+
+                card.innerHTML += `
+                    <div class="pl-2">
+                        <div class="flex justify-between items-start mb-2">
+                            <h3 class="font-bold text-gray-800 text-base leading-tight pr-2">${item.name}</h3>
+                            <span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full text-white font-medium shadow-sm" style="background-color: ${color}">
+                                ${typeLabels[item.type]}
+                            </span>
+                        </div>
+                        <div class="space-y-1.5">
+                            <p class="text-sm text-gray-500 flex items-start gap-2">
+                                <i data-lucide="map-pin" class="h-3.5 w-3.5 shrink-0 mt-0.5 text-gray-400"></i> 
+                                <span class="truncate leading-tight">${item.address}</span>
+                            </p>
+                            <p class="text-sm text-gray-500 flex items-center gap-2">
+                                <i data-lucide="phone" class="h-3.5 w-3.5 shrink-0 text-gray-400"></i> 
+                                <span class="font-mono text-gray-600">${item.phone}</span>
+                            </p>
+                        </div>
+                        <div class="flex flex-wrap gap-1.5 mt-3">
+                            ${(item.tags || []).map(t => `<span class="text-[10px] bg-gray-50 text-gray-500 px-2 py-0.5 rounded border border-gray-100">${t}</span>`).join('')}
+                        </div>
+                    </div>
+                `;
+                listContainer.appendChild(card);
+            });
+            initIcons();
+        }
+
+        // --- 6. 互動功能 ---
+        function focusOnClinic(lat, lng) {
+            if (!lat || !lng) return;
+            
+            // 手機版自動切換到地圖
+            if (window.innerWidth < 768) {
+                switchView('map');
+            }
+
+            map.flyTo([lat, lng], 16, {
+                animate: true,
+                duration: 1.0
+            });
+
+            // 稍微延遲後打開 popup，確保動畫完成
+            setTimeout(() => {
+                markers.forEach(m => {
+                    const mLat = m.getLatLng().lat;
+                    const mLng = m.getLatLng().lng;
+                    // 模糊比對座標
+                    if (Math.abs(mLat - lat) < 0.00001 && Math.abs(mLng - lng) < 0.00001) {
+                        m.openPopup();
+                    }
+                });
+            }, 1000);
+        }
+
+        function locateUser() {
+            if (!navigator.geolocation) {
+                alert("您的瀏覽器不支援地理定位功能");
+                return;
+            }
+
+            const btn = document.querySelector('button[title="我的位置"]');
+            const originalContent = btn.innerHTML;
+            btn.innerHTML = '<div class="animate-spin h-5 w-5 border-2 border-teal-600 border-t-transparent rounded-full"></div>';
+
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const { latitude, longitude } = position.coords;
+                    map.flyTo([latitude, longitude], 14);
+                    
+                    // 清除舊的定位點
+                    map.eachLayer((layer) => {
+                        if (layer instanceof L.CircleMarker && layer.options.fillColor === "#3b82f6") {
+                            map.removeLayer(layer);
+                        }
+                    });
+
+                    L.circleMarker([latitude, longitude], {
+                        radius: 8,
+                        fillColor: "#3b82f6",
+                        color: "#fff",
+                        weight: 3,
+                        opacity: 1,
+                        fillOpacity: 1
+                    }).addTo(map).bindPopup("您的目前位置").openPopup();
+
+                    btn.innerHTML = '<i data-lucide="crosshair" class="h-6 w-6"></i>';
+                    initIcons();
+                },
+                (error) => {
+                    let msg = "無法取得您的位置。";
+                    if (error.code === 1) msg = "請允許瀏覽器存取您的位置資訊。";
+                    alert(msg);
+                    btn.innerHTML = '<i data-lucide="crosshair" class="h-6 w-6"></i>';
+                    initIcons();
+                }
+            );
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const json = JSON.parse(e.target.result);
+                    if (Array.isArray(json)) {
+                        const newClinics = json.map((item, index) => ({
+                            ...item,
+                            id: Date.now() + index,
+                            tags: item.tags || []
+                        }));
+                        
+                        // 將新資料加入並保留原始資料
+                        // 這裡可以選擇是否要過濾新資料也必須是 OT 所
+                        clinicsData.push(...newClinics);
+                        renderData();
+                        alert(`成功匯入 ${newClinics.length} 筆資料！`);
+                    } else {
+                        alert("格式錯誤：請上傳 JSON 陣列格式。");
+                    }
+                } catch (error) {
+                    alert("檔案解析失敗，請確認是有效的 JSON 格式。");
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function resetFilters() {
+            document.getElementById('searchInput').value = '';
+            document.getElementById('regionFilter').value = 'all';
+            document.getElementById('typeFilter').value = 'all';
+            renderData();
+        }
+
+        function switchView(view) {
+            currentView = view;
+            const sidebar = document.getElementById('sidebarPanel');
+            const btnMap = document.getElementById('btnMap');
+            const btnList = document.getElementById('btnList');
+
+            if (view === 'list') {
+                sidebar.classList.remove('translate-y-full');
+                sidebar.classList.add('translate-y-0');
+                
+                // 更新按鈕樣式
+                btnList.classList.add('bg-teal-600', 'text-white', 'shadow-md');
+                btnList.classList.remove('text-gray-500', 'hover:bg-gray-100');
+                btnMap.classList.remove('bg-teal-600', 'text-white', 'shadow-md');
+                btnMap.classList.add('text-gray-500', 'hover:bg-gray-100');
+            } else {
+                sidebar.classList.add('translate-y-full');
+                sidebar.classList.remove('translate-y-0');
+
+                btnMap.classList.add('bg-teal-600', 'text-white', 'shadow-md');
+                btnMap.classList.remove('text-gray-500', 'hover:bg-gray-100');
+                btnList.classList.remove('bg-teal-600', 'text-white', 'shadow-md');
+                btnList.classList.add('text-gray-500', 'hover:bg-gray-100');
+            }
+        }
+
+        function showInfoModal() {
+            const modal = document.getElementById('infoModal');
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+            }, 10);
+        }
+
+        function closeInfoModal() {
+            const modal = document.getElementById('infoModal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300); // Wait for transition
+        }
+
+        document.getElementById('infoModal').addEventListener('click', (e) => {
+            if (e.target.id === 'infoModal') closeInfoModal();
+        });
+
+    </script>
+</body>
+</html>
